@@ -4,8 +4,8 @@ import readXlsxFile from 'read-excel-file/browser'
 import Prism from 'prismjs'
 import 'prismjs/components/prism-javascript'
 import { marked } from 'marked'
-import { LocalAssistant, ProxyClient } from '@localflow/core'
-import type { AssistantResponse } from '@localflow/core'
+import { LocalAssistant, ProxyClient, extractXlsxLocally } from '@localflow/core'
+import type { AssistantResponse, DocumentMetadata } from '@localflow/core'
 import logo from './logo.webp'
 import { i18n } from './i18n'
 import { readSeed } from './lib/seed'
@@ -47,35 +47,62 @@ interface PreviewData {
   fileName: string
   icon?: string
   totalRows: number
+  /** Present for document files (multi-sheet workbooks) — shown instead of the table. */
+  documentText?: string
   onAnalyze: () => void
 }
 
+/** A parsed document file (multi-sheet workbook) — analyzed via addDocumentDataset. */
+interface ParsedDocument {
+  buffer: ArrayBuffer
+  text: string
+  pageCount: number
+  documentMetadata?: DocumentMetadata
+}
+
+type ParsedFileResult =
+  | { kind: 'rows'; rows: Record<string, unknown>[] }
+  | { kind: 'document'; document: ParsedDocument }
+
 // ── File parser ───────────────────────────────────────────────────────────────
-function parseFile(file: File): Promise<Record<string, unknown>[]> {
-  return new Promise((resolve, reject) => {
-    const ext = file.name.split('.').pop()?.toLowerCase()
-    if (ext === 'csv') {
+// CSVs and single-sheet spreadsheets become structured tables (metadata-first).
+// Multi-sheet workbooks become documents: text extracted locally in the browser
+// (SheetJS, loaded on demand) — the file itself never leaves the device.
+async function parseFile(file: File): Promise<ParsedFileResult> {
+  const ext = file.name.split('.').pop()?.toLowerCase()
+  if (ext === 'csv') {
+    const rows = await new Promise<Record<string, unknown>[]>((resolve, reject) => {
       Papa.parse(file, {
         header: true, skipEmptyLines: true,
         complete: (r) => resolve(r.data as Record<string, unknown>[]),
         error: reject,
       })
-    } else {
-      readXlsxFile(file).then((result: any) => {
-        const rows = result[0]?.data ?? result
-        const [headers, ...dataRows] = rows
-        resolve(dataRows.map((row: any[]) =>
-          Object.fromEntries(
-            (headers as any[]).map((h: any, i: number) => {
-              const v = row[i]
-              const safe = v instanceof Date ? v.toLocaleDateString() : v
-              return [String(h ?? `col${i + 1}`), safe]
-            })
-          )
-        ))
-      }).catch(reject)
-    }
-  })
+    })
+    return { kind: 'rows', rows }
+  }
+  const XLSX = await import('xlsx')   // loaded only when a spreadsheet is picked
+  const buffer = await file.arrayBuffer()
+  // bookSheets: reads only the sheet list — cheap way to route the file.
+  const sheetNames = XLSX.read(new Uint8Array(buffer), { type: 'array', bookSheets: true }).SheetNames ?? []
+  if (sheetNames.length > 1) {
+    const { text, pageCount, documentMetadata } = extractXlsxLocally(XLSX, buffer)
+    return { kind: 'document', document: { buffer, text, pageCount, documentMetadata } }
+  }
+  const result: any = await readXlsxFile(file)
+  const rows = result[0]?.data ?? result
+  const [headers, ...dataRows] = rows
+  return {
+    kind: 'rows',
+    rows: dataRows.map((row: any[]) =>
+      Object.fromEntries(
+        (headers as any[]).map((h: any, i: number) => {
+          const v = row[i]
+          const safe = v instanceof Date ? v.toLocaleDateString() : v
+          return [String(h ?? `col${i + 1}`), safe]
+        })
+      )
+    ),
+  }
 }
 
 // Reveals text word-by-word (each word fades in turn) for a "being generated"
@@ -189,17 +216,21 @@ function LockIcon({ className = '' }: { className?: string }) {
 }
 
 // ── Data modal ────────────────────────────────────────────────────────────────
-function DataModal({ rows, fileName, onClose, totalRows, onAnalyze }: {
+function DataModal({ rows, fileName, onClose, totalRows, documentText, onAnalyze }: {
   rows: Record<string, unknown>[]
   fileName: string
   onClose: () => void
   totalRows?: number
+  /** Document mode (multi-sheet workbook): show the extracted text instead of a table. */
+  documentText?: string
   onAnalyze?: () => void
 }) {
   const columns = rows.length > 0 ? Object.keys(rows[0]) : []
-  const rowLabel = totalRows != null
-    ? i18n.chat.rowCountPreview(rows.length, totalRows)
-    : i18n.chat.rowCount(rows.length)
+  const rowLabel = documentText != null
+    ? i18n.chat.sheetCount(totalRows ?? 0)
+    : totalRows != null
+      ? i18n.chat.rowCountPreview(rows.length, totalRows)
+      : i18n.chat.rowCount(rows.length)
   return (
     <div className="fixed inset-0 bg-black/65 flex items-center justify-center z-50" onClick={onClose}>
       <div className="bg-surface sm:border sm:border-white/15 sm:rounded-2xl p-5 w-full h-full sm:w-[min(900px,95vw)] sm:h-auto sm:max-h-[80vh] flex flex-col" onClick={e => e.stopPropagation()}>
@@ -210,8 +241,11 @@ function DataModal({ rows, fileName, onClose, totalRows, onAnalyze }: {
           </span>
           <button onClick={onClose} className="bg-transparent text-fg/70 border-none text-lg cursor-pointer shrink-0 ml-3">✕</button>
         </div>
-        <p className="text-muted text-xs mb-3 leading-snug">{i18n.privacy.local}</p>
+        <p className="text-muted text-xs mb-3 leading-snug">{documentText != null ? i18n.privacy.documentNote : i18n.privacy.local}</p>
         <div className="overflow-auto flex-1">
+          {documentText != null ? (
+            <pre className="text-xs font-mono text-fg whitespace-pre-wrap leading-relaxed">{documentText}</pre>
+          ) : (
           <table className="w-full border-collapse text-xs font-mono">
             <thead>
               <tr>
@@ -234,6 +268,7 @@ function DataModal({ rows, fileName, onClose, totalRows, onAnalyze }: {
               ))}
             </tbody>
           </table>
+          )}
         </div>
         {onAnalyze && (
           <div className="mt-4 flex justify-end border-t border-white/10 pt-4">
@@ -407,6 +442,7 @@ export default function App() {
   const [formula, setFormula] = useState<string | null>(null)
   const [showFormula, setShowFormula] = useState(false)
   const [rows, setRows] = useState<Record<string, unknown>[]>([])
+  const [docText, setDocText] = useState<string | null>(null)   // document mode: locally extracted text
   const [showData, setShowData] = useState(false)
   const assistantRef = useRef<LocalAssistant | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -486,16 +522,8 @@ export default function App() {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages, loading])
 
-  async function startAnalysis(parsedRows: Record<string, unknown>[], displayName: string) {
-    const assistant = assistantRef.current
-    if (!assistant) return
-    setFileName(displayName)
-    setRowCount(parsedRows.length)
-    setRows(parsedRows)
-    setMobileView('chat')
-    assistant.clearHistory()
-    assistant.clearDatasets?.()
-    assistant.addDataset('data', parsedRows)
+  // Shared first-turn flow once a dataset (tabular or document) is registered.
+  async function runInitialAnalysis(assistant: LocalAssistant) {
     setPhase('analyzing')
     try {
       const res: AssistantResponse = await assistant.prompt(i18n.chat.initialPrompt)
@@ -509,17 +537,60 @@ export default function App() {
     setPhase('ready')
   }
 
+  async function startAnalysis(parsedRows: Record<string, unknown>[], displayName: string) {
+    const assistant = assistantRef.current
+    if (!assistant) return
+    setFileName(displayName)
+    setRowCount(parsedRows.length)
+    setRows(parsedRows)
+    setDocText(null)
+    setMobileView('chat')
+    assistant.clearHistory()
+    assistant.clearDatasets?.()
+    assistant.addDataset('data', parsedRows)
+    await runInitialAnalysis(assistant)
+  }
+
+  async function startDocumentAnalysis(doc: ParsedDocument, displayName: string) {
+    const assistant = assistantRef.current
+    if (!assistant) return
+    setFileName(displayName)
+    setRowCount(doc.pageCount)
+    setRows([])
+    setDocText(doc.text)
+    setMobileView('chat')
+    assistant.clearHistory()
+    assistant.clearDatasets?.()
+    assistant.addDocumentDataset('data', doc.buffer, doc.text, doc.pageCount, doc.documentMetadata)
+    await runInitialAnalysis(assistant)
+  }
+
   async function handleFile(file: File) {
     setParseError(null)
     setPhase('parsing')
-    let parsedRows: Record<string, unknown>[]
+    let parsed: ParsedFileResult
     try {
-      parsedRows = await parseFile(file)
+      parsed = await parseFile(file)
     } catch {
       setParseError(i18n.errors.parseFile)
       setPhase('idle')
       return
     }
+    if (parsed.kind === 'document') {
+      // Multi-sheet workbook → document dataset. Preview shows the locally
+      // extracted text — this text (not just metadata) goes to the AI.
+      const doc = parsed.document
+      setPreviewData({
+        rows: [],
+        fileName: file.name,
+        totalRows: doc.pageCount,
+        documentText: doc.text,
+        onAnalyze: () => { setPreviewData(null); startDocumentAnalysis(doc, file.name) },
+      })
+      setPhase('idle')
+      return
+    }
+    const parsedRows = parsed.rows
     if (parsedRows.length === 0) {
       setParseError(i18n.errors.emptyFile)
       setPhase('idle')
@@ -596,6 +667,7 @@ export default function App() {
             rows={previewData.rows}
             fileName={previewData.fileName}
             totalRows={previewData.totalRows}
+            documentText={previewData.documentText}
             onClose={() => setPreviewData(null)}
             onAnalyze={previewData.onAnalyze}
           />
@@ -617,7 +689,7 @@ export default function App() {
   return (
     <>
       {showFormula && formula && <FormulaModal formula={formula} onClose={() => setShowFormula(false)} />}
-      {showData && <DataModal rows={rows} fileName={fileName ?? ''} onClose={() => setShowData(false)} />}
+      {showData && <DataModal rows={rows} fileName={fileName ?? ''} documentText={docText ?? undefined} totalRows={docText ? rowCount : undefined} onClose={() => setShowData(false)} />}
 
       <div className="flex flex-col flex-1 overflow-hidden">
 
@@ -674,7 +746,7 @@ export default function App() {
                 className="flex-1 bg-transparent border-none p-0 cursor-pointer overflow-hidden text-ellipsis whitespace-nowrap text-sm text-primary text-left underline decoration-primary/40">
                 {fileName}
               </button>
-              <span className="text-muted text-xs shrink-0 mr-1.5">{i18n.chat.rowCount(rowCount)}</span>
+              <span className="text-muted text-xs shrink-0 mr-1.5">{docText ? i18n.chat.sheetCount(rowCount) : i18n.chat.rowCount(rowCount)}</span>
               {formula && (
                 <button onClick={() => setShowFormula(true)} title={i18n.chat.inspectFormula}
                   className="bg-transparent border-none cursor-pointer text-[11px] text-fg/55 font-mono font-bold hover:text-fg/80">

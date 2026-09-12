@@ -59,6 +59,7 @@ const en = {
     tabResult: 'Result',
     rowCount: (n: number) => `${n} rows`,
     rowCountPreview: (shown: number, total: number) => `first ${shown} of ${total} rows`,
+    sheetCount: (n: number) => `${n} sheet${n !== 1 ? 's' : ''}`,
     startAnalysis: 'Start local-first analysis',
     seededAnswer: "Here's the analysis, generated locally on your data. Ask a follow-up to refine or explore it.",
   },
@@ -81,6 +82,7 @@ const en = {
   },
   privacy: {
     local: 'Local-first processing on your device.',
+    documentNote: 'Multi-sheet workbook — text extracted locally in your browser (the file never leaves your device). Review it: this text is shared with the AI when you analyze.',
     chatNote: 'On your device (local-first data analysis)',
   },
 }
@@ -148,6 +150,7 @@ const fr: I18n = {
     tabResult: 'Résultat',
     rowCount: (n: number) => `${n} lignes`,
     rowCountPreview: (shown: number, total: number) => `${shown} premières lignes sur ${total}`,
+    sheetCount: (n: number) => `${n} feuille${n !== 1 ? 's' : ''}`,
     startAnalysis: 'Lancer l\'analyse local-first',
     seededAnswer: "Voici l'analyse, générée localement sur vos données. Posez une question pour l'affiner ou l'explorer.",
   },
@@ -170,6 +173,7 @@ const fr: I18n = {
   },
   privacy: {
     local: 'Traitement local-first sur votre appareil.',
+    documentNote: 'Classeur multi-feuilles — texte extrait localement dans votre navigateur (le fichier ne quitte jamais votre appareil). Vérifiez-le : ce texte est partagé avec l’IA lors de l’analyse.',
     chatNote: 'Sur votre appareil (analyse de données local-first)',
   },
 }
