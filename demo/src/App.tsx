@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Papa from 'papaparse'
-import readXlsxFile from 'read-excel-file/browser'
 import Prism from 'prismjs'
 import 'prismjs/components/prism-javascript'
 import { marked } from 'marked'
@@ -47,12 +46,14 @@ interface PreviewData {
   fileName: string
   icon?: string
   totalRows: number
-  /** Present for document files (multi-sheet workbooks) — shown instead of the table. */
+  /** All structured tabs of a workbook (dataset mode) — enables the tab switcher. */
+  tabs?: { name: string; rows: Record<string, unknown>[] }[]
+  /** Present for document imports — shown instead of the table. */
   documentText?: string
   onAnalyze: () => void
 }
 
-/** A parsed document file (multi-sheet workbook) — analyzed via addDocumentDataset. */
+/** A parsed document file (workbook imported as document) — analyzed via addDocumentDataset. */
 interface ParsedDocument {
   buffer: ArrayBuffer
   text: string
@@ -60,49 +61,44 @@ interface ParsedDocument {
   documentMetadata?: DocumentMetadata
 }
 
-type ParsedFileResult =
-  | { kind: 'rows'; rows: Record<string, unknown>[] }
-  | { kind: 'document'; document: ParsedDocument }
-
-// ── File parser ───────────────────────────────────────────────────────────────
-// CSVs and single-sheet spreadsheets become structured tables (metadata-first).
-// Multi-sheet workbooks become documents: text extracted locally in the browser
-// (SheetJS, loaded on demand) — the file itself never leaves the device.
-async function parseFile(file: File): Promise<ParsedFileResult> {
-  const ext = file.name.split('.').pop()?.toLowerCase()
-  if (ext === 'csv') {
-    const rows = await new Promise<Record<string, unknown>[]>((resolve, reject) => {
-      Papa.parse(file, {
-        header: true, skipEmptyLines: true,
-        complete: (r) => resolve(r.data as Record<string, unknown>[]),
-        error: reject,
-      })
+// ── File parsers ──────────────────────────────────────────────────────────────
+// Two doors, chosen by the user for Excel (a workbook can be either):
+// - dataset: clean tables, one per tab → addDataset per sheet (metadata-first)
+// - document: mixed content → text extracted locally → addDocumentDataset
+function parseCsv(file: File): Promise<Record<string, unknown>[]> {
+  return new Promise((resolve, reject) => {
+    Papa.parse(file, {
+      header: true, skipEmptyLines: true,
+      complete: (r) => resolve(r.data as Record<string, unknown>[]),
+      error: reject,
     })
-    return { kind: 'rows', rows }
-  }
-  const XLSX = await import('xlsx')   // loaded only when a spreadsheet is picked
-  const buffer = await file.arrayBuffer()
-  // bookSheets: reads only the sheet list — cheap way to route the file.
-  const sheetNames = XLSX.read(new Uint8Array(buffer), { type: 'array', bookSheets: true }).SheetNames ?? []
-  if (sheetNames.length > 1) {
-    const { text, pageCount, documentMetadata } = extractXlsxLocally(XLSX, buffer)
-    return { kind: 'document', document: { buffer, text, pageCount, documentMetadata } }
-  }
-  const result: any = await readXlsxFile(file)
-  const rows = result[0]?.data ?? result
-  const [headers, ...dataRows] = rows
-  return {
-    kind: 'rows',
-    rows: dataRows.map((row: any[]) =>
-      Object.fromEntries(
-        (headers as any[]).map((h: any, i: number) => {
-          const v = row[i]
-          const safe = v instanceof Date ? v.toLocaleDateString() : v
-          return [String(h ?? `col${i + 1}`), safe]
-        })
+  })
+}
+
+/** One structured tab of a workbook. */
+interface DatasetTab { name: string; rows: Record<string, unknown>[] }
+
+// All sheets become tabs (first one active). Same row shape as the historical
+// single-sheet parser: first row = headers, Date cells rendered as local dates.
+function parseWorkbookTabs(XLSX: typeof import('xlsx'), buffer: ArrayBuffer): DatasetTab[] {
+  const wb = XLSX.read(new Uint8Array(buffer), { type: 'array', cellDates: true })
+  return wb.SheetNames.map(name => {
+    const grid = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: null }) as any[][]
+    const [headers, ...dataRows] = grid
+    if (!headers?.length) return { name, rows: [] }
+    const rows = dataRows
+      .filter(row => row?.some((v: unknown) => v != null && v !== ''))
+      .map((row: any[]) =>
+        Object.fromEntries(
+          (headers as any[]).map((h: any, i: number) => {
+            const v = row[i]
+            const safe = v instanceof Date ? v.toLocaleDateString() : v
+            return [String(h ?? `col${i + 1}`), safe ?? '']
+          })
+        )
       )
-    ),
-  }
+    return { name, rows }
+  }).filter(tab => tab.rows.length > 0)
 }
 
 // Reveals text word-by-word (each word fades in turn) for a "being generated"
@@ -216,21 +212,26 @@ function LockIcon({ className = '' }: { className?: string }) {
 }
 
 // ── Data modal ────────────────────────────────────────────────────────────────
-function DataModal({ rows, fileName, onClose, totalRows, documentText, onAnalyze }: {
+function DataModal({ rows, tabs, fileName, onClose, totalRows, documentText, onAnalyze }: {
   rows: Record<string, unknown>[]
+  /** Dataset mode with several tabs: enables the tab switcher (overrides `rows`). */
+  tabs?: { name: string; rows: Record<string, unknown>[] }[]
   fileName: string
   onClose: () => void
   totalRows?: number
-  /** Document mode (multi-sheet workbook): show the extracted text instead of a table. */
+  /** Document mode: show the extracted text instead of a table. */
   documentText?: string
   onAnalyze?: () => void
 }) {
-  const columns = rows.length > 0 ? Object.keys(rows[0]) : []
+  const [tabIdx, setTabIdx] = useState(0)
+  const shownRows = tabs ? tabs[tabIdx].rows.slice(0, 100) : rows
+  const shownTotal = tabs ? tabs[tabIdx].rows.length : totalRows
+  const columns = shownRows.length > 0 ? Object.keys(shownRows[0]) : []
   const rowLabel = documentText != null
     ? i18n.chat.sheetCount(totalRows ?? 0)
-    : totalRows != null
-      ? i18n.chat.rowCountPreview(rows.length, totalRows)
-      : i18n.chat.rowCount(rows.length)
+    : shownTotal != null
+      ? i18n.chat.rowCountPreview(shownRows.length, shownTotal)
+      : i18n.chat.rowCount(shownRows.length)
   return (
     <div className="fixed inset-0 bg-black/65 flex items-center justify-center z-50" onClick={onClose}>
       <div className="bg-surface sm:border sm:border-white/15 sm:rounded-2xl p-5 w-full h-full sm:w-[min(900px,95vw)] sm:h-auto sm:max-h-[80vh] flex flex-col" onClick={e => e.stopPropagation()}>
@@ -242,6 +243,16 @@ function DataModal({ rows, fileName, onClose, totalRows, documentText, onAnalyze
           <button onClick={onClose} className="bg-transparent text-fg/70 border-none text-lg cursor-pointer shrink-0 ml-3">✕</button>
         </div>
         <p className="text-muted text-xs mb-3 leading-snug">{documentText != null ? i18n.privacy.documentNote : i18n.privacy.local}</p>
+        {tabs && tabs.length > 1 && (
+          <div className="flex gap-1.5 mb-2 flex-wrap">
+            {tabs.map((t, i) => (
+              <button key={t.name} onClick={() => setTabIdx(i)}
+                className={`rounded-lg px-2.5 py-1 text-xs cursor-pointer border ${i === tabIdx ? 'border-white/40 bg-white/10 text-fg' : 'border-white/10 bg-transparent text-muted hover:text-fg'}`}>
+                {t.name}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="overflow-auto flex-1">
           {documentText != null ? (
             <pre className="text-xs font-mono text-fg whitespace-pre-wrap leading-relaxed">{documentText}</pre>
@@ -257,7 +268,7 @@ function DataModal({ rows, fileName, onClose, totalRows, documentText, onAnalyze
               </tr>
             </thead>
             <tbody>
-              {rows.map((row, i) => (
+              {shownRows.map((row, i) => (
                 <tr key={i} className={i % 2 !== 0 ? 'bg-white/[0.02]' : ''}>
                   {columns.map(col => (
                     <td key={col} className="px-2.5 py-1 whitespace-nowrap text-fg border-b border-white/5 max-w-60 overflow-hidden text-ellipsis">
@@ -278,6 +289,40 @@ function DataModal({ rows, fileName, onClose, totalRows, documentText, onAnalyze
             </button>
           </div>
         )}
+      </div>
+    </div>
+  )
+}
+
+// ── Import choice (Excel) ─────────────────────────────────────────────────────
+// A workbook can be a pure dataset (clean tables, one per tab) or a document
+// (mixed content) — only the user knows which, so the choice is explicit.
+function ImportChoiceModal({ fileName, onDataset, onDocument, onClose }: {
+  fileName: string
+  onDataset: () => void
+  onDocument: () => void
+  onClose: () => void
+}) {
+  return (
+    <div className="fixed inset-0 bg-black/65 flex items-center justify-center z-50 p-4" onClick={onClose}>
+      <div className="bg-surface border border-white/15 rounded-2xl p-5 w-full max-w-md" onClick={e => e.stopPropagation()}>
+        <div className="flex justify-between items-center mb-1.5">
+          <span className="text-fg text-sm font-semibold truncate">{fileName}</span>
+          <button onClick={onClose} className="bg-transparent text-fg/70 border-none text-lg cursor-pointer shrink-0 ml-3">✕</button>
+        </div>
+        <p className="text-muted text-xs mb-4 leading-snug">{i18n.importChoice.subtitle}</p>
+        <div className="flex flex-col gap-2.5">
+          <button onClick={onDataset}
+            className="text-left rounded-xl border border-white/15 bg-white/[0.03] hover:border-white/35 px-4 py-3 cursor-pointer transition-colors">
+            <span className="block text-fg text-sm font-semibold mb-0.5">📊 {i18n.importChoice.datasetTitle}</span>
+            <span className="block text-muted text-xs leading-snug">{i18n.importChoice.datasetDesc}</span>
+          </button>
+          <button onClick={onDocument}
+            className="text-left rounded-xl border border-white/15 bg-white/[0.03] hover:border-white/35 px-4 py-3 cursor-pointer transition-colors">
+            <span className="block text-fg text-sm font-semibold mb-0.5">📄 {i18n.importChoice.documentTitle}</span>
+            <span className="block text-muted text-xs leading-snug">{i18n.importChoice.documentDesc}</span>
+          </button>
+        </div>
       </div>
     </div>
   )
@@ -442,7 +487,9 @@ export default function App() {
   const [formula, setFormula] = useState<string | null>(null)
   const [showFormula, setShowFormula] = useState(false)
   const [rows, setRows] = useState<Record<string, unknown>[]>([])
+  const [dataTabs, setDataTabs] = useState<DatasetTab[] | null>(null)  // dataset mode: all workbook tabs
   const [docText, setDocText] = useState<string | null>(null)   // document mode: locally extracted text
+  const [importChoice, setImportChoice] = useState<File | null>(null)  // Excel: dataset-or-document gate
   const [showData, setShowData] = useState(false)
   const assistantRef = useRef<LocalAssistant | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -537,17 +584,20 @@ export default function App() {
     setPhase('ready')
   }
 
-  async function startAnalysis(parsedRows: Record<string, unknown>[], displayName: string) {
+  async function startAnalysis(tabs: DatasetTab[], displayName: string) {
     const assistant = assistantRef.current
     if (!assistant) return
     setFileName(displayName)
-    setRowCount(parsedRows.length)
-    setRows(parsedRows)
+    setRowCount(tabs[0].rows.length)
+    setRows(tabs[0].rows)
+    setDataTabs(tabs.length > 1 ? tabs : null)
     setDocText(null)
     setMobileView('chat')
     assistant.clearHistory()
     assistant.clearDatasets?.()
-    assistant.addDataset('data', parsedRows)
+    // Every sheet becomes a tab the model can use (`datasets`); the first is active.
+    for (const tab of tabs) assistant.addDataset(tab.name, tab.rows)
+    assistant.setActiveDataset(tabs[0].name)
     await runInitialAnalysis(assistant)
   }
 
@@ -557,6 +607,7 @@ export default function App() {
     setFileName(displayName)
     setRowCount(doc.pageCount)
     setRows([])
+    setDataTabs(null)
     setDocText(doc.text)
     setMobileView('chat')
     assistant.clearHistory()
@@ -567,30 +618,22 @@ export default function App() {
 
   async function handleFile(file: File) {
     setParseError(null)
+    const ext = file.name.split('.').pop()?.toLowerCase()
+    if (ext === 'xlsx' || ext === 'xls') {
+      // A workbook can be a pure dataset (clean tables) or a document (mixed
+      // content) — only the user knows which, so ask.
+      setImportChoice(file)
+      return
+    }
     setPhase('parsing')
-    let parsed: ParsedFileResult
+    let parsedRows: Record<string, unknown>[]
     try {
-      parsed = await parseFile(file)
+      parsedRows = await parseCsv(file)
     } catch {
       setParseError(i18n.errors.parseFile)
       setPhase('idle')
       return
     }
-    if (parsed.kind === 'document') {
-      // Multi-sheet workbook → document dataset. Preview shows the locally
-      // extracted text — this text (not just metadata) goes to the AI.
-      const doc = parsed.document
-      setPreviewData({
-        rows: [],
-        fileName: file.name,
-        totalRows: doc.pageCount,
-        documentText: doc.text,
-        onAnalyze: () => { setPreviewData(null); startDocumentAnalysis(doc, file.name) },
-      })
-      setPhase('idle')
-      return
-    }
-    const parsedRows = parsed.rows
     if (parsedRows.length === 0) {
       setParseError(i18n.errors.emptyFile)
       setPhase('idle')
@@ -602,8 +645,46 @@ export default function App() {
       fileName: matched?.title ?? file.name,
       icon: matched?.icon,
       totalRows: parsedRows.length,
-      onAnalyze: () => { setPreviewData(null); startAnalysis(parsedRows, matched?.title ?? file.name) },
+      onAnalyze: () => { setPreviewData(null); startAnalysis([{ name: 'data', rows: parsedRows }], matched?.title ?? file.name) },
     })
+    setPhase('idle')
+  }
+
+  async function importWorkbook(file: File, as: 'dataset' | 'document') {
+    setImportChoice(null)
+    setPhase('parsing')
+    try {
+      const XLSX = await import('xlsx')   // loaded only when a workbook is imported
+      const buffer = await file.arrayBuffer()
+      if (as === 'document') {
+        const doc: ParsedDocument = { buffer, ...extractXlsxLocally(XLSX, buffer) }
+        setPreviewData({
+          rows: [],
+          fileName: file.name,
+          totalRows: doc.pageCount,
+          documentText: doc.text,
+          onAnalyze: () => { setPreviewData(null); startDocumentAnalysis(doc, file.name) },
+        })
+      } else {
+        const tabs = parseWorkbookTabs(XLSX, buffer)
+        if (tabs.length === 0) {
+          setParseError(i18n.errors.emptyFile)
+          setPhase('idle')
+          return
+        }
+        const matched = SAMPLE_DATASETS.find(ds => ds.file === file.name)
+        setPreviewData({
+          rows: tabs[0].rows.slice(0, 100),
+          tabs,
+          fileName: matched?.title ?? file.name,
+          icon: matched?.icon,
+          totalRows: tabs[0].rows.length,
+          onAnalyze: () => { setPreviewData(null); startAnalysis(tabs, matched?.title ?? file.name) },
+        })
+      }
+    } catch {
+      setParseError(i18n.errors.parseFile)
+    }
     setPhase('idle')
   }
 
@@ -665,6 +746,7 @@ export default function App() {
         {previewData && (
           <DataModal
             rows={previewData.rows}
+            tabs={previewData.tabs}
             fileName={previewData.fileName}
             totalRows={previewData.totalRows}
             documentText={previewData.documentText}
@@ -689,7 +771,15 @@ export default function App() {
   return (
     <>
       {showFormula && formula && <FormulaModal formula={formula} onClose={() => setShowFormula(false)} />}
-      {showData && <DataModal rows={rows} fileName={fileName ?? ''} documentText={docText ?? undefined} totalRows={docText ? rowCount : undefined} onClose={() => setShowData(false)} />}
+      {showData && <DataModal rows={rows} tabs={dataTabs ?? undefined} fileName={fileName ?? ''} documentText={docText ?? undefined} totalRows={docText ? rowCount : undefined} onClose={() => setShowData(false)} />}
+      {importChoice && (
+        <ImportChoiceModal
+          fileName={importChoice.name}
+          onDataset={() => void importWorkbook(importChoice, 'dataset')}
+          onDocument={() => void importWorkbook(importChoice, 'document')}
+          onClose={() => setImportChoice(null)}
+        />
+      )}
 
       <div className="flex flex-col flex-1 overflow-hidden">
 

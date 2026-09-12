@@ -80,6 +80,13 @@ const en = {
     copy: 'Copy',
     copied: '✓ Copied',
   },
+  importChoice: {
+    subtitle: 'How should this Excel file be imported? A workbook can be a pure dataset or a richer document.',
+    datasetTitle: 'Dataset — clean tables',
+    datasetDesc: 'One table per tab. Only column names and statistics reach the AI — your values stay on your device.',
+    documentTitle: 'Document — mixed content',
+    documentDesc: 'Free-form sheets (text, several tables…). The text is extracted locally and shared with the AI — you review it first.',
+  },
   privacy: {
     local: 'Local-first processing on your device.',
     documentNote: 'Multi-sheet workbook — text extracted locally in your browser (the file never leaves your device). Review it: this text is shared with the AI when you analyze.',
@@ -170,6 +177,13 @@ const fr: I18n = {
     title: 'Formule générée',
     copy: 'Copier',
     copied: '✓ Copié',
+  },
+  importChoice: {
+    subtitle: 'Comment importer ce fichier Excel ? Un classeur peut être un pur jeu de données ou un document plus riche.',
+    datasetTitle: 'Jeu de données — tableaux propres',
+    datasetDesc: 'Un tableau par onglet. Seuls les noms de colonnes et les statistiques atteignent l\'IA — vos valeurs restent sur votre appareil.',
+    documentTitle: 'Document — contenu mixte',
+    documentDesc: 'Feuilles libres (texte, plusieurs tableaux…). Le texte est extrait localement et partagé avec l\'IA — vous le vérifiez d\'abord.',
   },
   privacy: {
     local: 'Traitement local-first sur votre appareil.',
