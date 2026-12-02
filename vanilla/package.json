@@ -20,5 +20,5 @@
   "devDependencies": {
     "vite": "^6.0.0"
   },
-  "description": "Metadata-first AI example — plain JS + Vite"
+  "description": "Metadata-driven AI example — plain JS + Vite"
 }

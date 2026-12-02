@@ -1,10 +1,10 @@
 # LocalFlow Examples
 
-Minimal examples showing how to embed a **metadata-first AI assistant** in your own app using [`@localflow/core`](https://github.com/localflow-ai/localflow-core).
+Minimal examples showing how to embed a **metadata-driven AI assistant** in your own app using [`@localflow/core`](https://github.com/localflow-ai/localflow-core).
 
 > 🚀 Live demo: [apps.localflow.fr/demo](https://apps.localflow.fr/demo/) — built from the [`demo/`](./demo/) app in this repository
 
-With metadata-first AI, the LLM receives only schema and column names — never your actual data values. It generates deterministic code that runs locally in a sandboxed iframe on your full dataset.
+With metadata-driven AI, the LLM receives only schema and column names — never your actual data values. It generates deterministic code that runs locally in a sandboxed iframe on your full dataset.
 
 Each example provides:
 - A CSV / Excel file loader
@@ -112,7 +112,7 @@ That's the whole integration — the assistant creates the sandboxed iframe, set
 
 > The example apps in this repository instead use the lower-level `assistant.buildSandboxDocument(formula)` to drive the iframe themselves — useful when you need fine-grained control over loading states or tabbed layouts. See the [`LocalAssistant` API reference](https://github.com/localflow-ai/localflow-core#localassistant-api-reference) for both approaches.
 
-The key idea — **metadata-first AI**: the LLM only ever receives metadata (schema, column names) — never your raw data. It generates executable JavaScript that runs locally in a sandboxed iframe on your full dataset. Your data never leaves the browser.
+The key idea — **metadata-driven AI**: the LLM only ever receives metadata (schema, column names) — never your raw data. It generates executable JavaScript that runs locally in a sandboxed iframe on your full dataset. Your data never leaves the browser.
 
 ## Production use
 

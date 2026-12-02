@@ -207,7 +207,7 @@ async function handleFile(file) {
   assistant.addDataset('data', rows)
 
   setPhase('analyzing')
-  showSpinner('Analyzing with metadata-first AI…', 'Only column names and statistics are shared with the AI — your actual data never leaves the browser.')
+  showSpinner('Analyzing with metadata-driven AI…', 'Only column names and statistics are shared with the AI — your actual data never leaves the browser.')
 
   let initAnswer = ''
   try {

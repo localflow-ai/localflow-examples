@@ -63,7 +63,7 @@ interface ParsedDocument {
 
 // ── File parsers ──────────────────────────────────────────────────────────────
 // Two doors, chosen by the user for Excel (a workbook can be either):
-// - dataset: clean tables, one per tab → addDataset per sheet (metadata-first)
+// - dataset: clean tables, one per tab → addDataset per sheet (metadata-driven)
 // - document: mixed content → text extracted locally → addDocumentDataset
 function parseCsv(file: File): Promise<Record<string, unknown>[]> {
   return new Promise((resolve, reject) => {

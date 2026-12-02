@@ -216,7 +216,7 @@ function DropZone({ onFile, onKeyClick, noKey }: { onFile: (f: File) => void; on
           <h1 className="text-fg text-3xl font-bold mb-1.5">
             LocalFlow <span className="text-primary">AI Demo</span>
           </h1>
-          <p className="text-muted text-lg">Metadata-first AI — your data never leaves the browser</p>
+          <p className="text-muted text-lg">Metadata-driven AI — your data never leaves the browser</p>
         </div>
 
         {noKey && (
@@ -424,7 +424,7 @@ export default function App() {
   }
 
   if (phase === 'analyzing') {
-    return <Spinner label="Analyzing with metadata-first AI…" sublabel="Only column names and statistics are shared with the AI — your actual data never leaves the browser." />
+    return <Spinner label="Analyzing with metadata-driven AI…" sublabel="Only column names and statistics are shared with the AI — your actual data never leaves the browser." />
   }
 
   // ready
